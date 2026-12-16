@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spider Lilies — ASCII Art</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      user-select: none;
+    }
+
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #ascii-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 55%, transparent 58%, rgba(0, 0, 0, 0.52) 100%);
+      z-index: 5;
+    }
+
+    #start-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 30;
+      cursor: pointer;
+      transition: opacity 0.45s ease;
+    }
+
+    #start-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .start-title {
+      font-family: "Courier New", Courier, monospace;
+      color: #ff2e22;
+      font-size: clamp(18px, 2.5vw, 28px);
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      text-shadow: 0 0 22px rgba(255, 35, 20, 0.8);
+    }
+
+    .start-sub {
+      font-family: "Courier New", Courier, monospace;
+      color: #a88f8a;
+      font-size: 13px;
+      letter-spacing: 0.14em;
+    }
+
+    #controls {
+      position: fixed;
+      bottom: 16px;
+      right: 18px;
+      display: flex;
+      gap: 8px;
+      z-index: 25;
+      opacity: 0.22;
+      transition: opacity 0.3s ease;
+    }
+
+    #stage:hover #controls,
+    #controls:hover {
+      opacity: 0.92;
+    }
+
+    .ctrl-btn {
+      background: rgba(18, 8, 8, 0.8);
+      border: 1px solid rgba(255, 55, 40, 0.4);
+      color: #f0cfc9;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 12px;
+      padding: 6px 11px;
+      border-radius: 4px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: background 0.2s, border-color 0.2s;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(160, 18, 14, 0.6);
+      border-color: rgba(255, 80, 60, 0.85);
+    }
+
+    #lyrics-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 34px;
+      transform: translateX(-50%);
+      width: min(88vw, 860px);
+      text-align: center;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    #lyric-line {
+      font-family: Georgia, "Times New Roman", serif;
+      font-style: italic;
+      font-size: clamp(16px, 2.2vw, 25px);
+      letter-spacing: 0.03em;
+      color: #ffe8d6;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95), 0 0 20px rgba(255, 50, 35, 0.45);
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+
+    #lyric-line.visible {
+      opacity: 0.96;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="ascii-canvas"></canvas>
+    <div id="vignette"></div>
+
+    <div id="lyrics-bar">
+      <div id="lyric-line"></div>
+    </div>
+
+    <div id="start-overlay">
+      <div class="start-title">Spider Lilies</div>
+      <div class="start-sub">[ click anywhere to play music ]</div>
+    </div>
+
+    <div id="controls">
+      <button class="ctrl-btn" id="btn-play">Pause</button>
+      <button class="ctrl-btn" id="btn-mute">Mute</button>
+    </div>
+  </div>
+
+  <audio id="song" src="audio.m4a" preload="auto" loop></audio>
+  <script src="lily_data.js"></script>
+  <script>
+    (() => {
+      const canvas = document.getElementById("ascii-canvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const glowCanvas = document.createElement("canvas");
+      const glowCtx = glowCanvas.getContext("2d");
+
+      const startOverlay = document.getElementById("start-overlay");
+      const song = document.getElementById("song");
+      const btnPlay = document.getElementById("btn-play");
+      const btnMute = document.getElementById("btn-mute");
+      const lyricEl = document.getElementById("lyric-line");
+
+      const LYRICS = [
+        [0.17, "Remember me though I have to say goodbye"],
+        [6.78, "Remember me, don't let it make you cry"],
+        [13.19, "For even if I'm far away, I hold you in my heart"],
+        [18.60, "I sing a secret song to you each night we are apart"],
+        [25.43, "Remember me though I have to travel far"],
+        [31.97, "Remember me each time you hear a sad guitar"],
+        [38.76, "Know that I'm with you the only way that I can be"],
+        [46.66, "Until you're in my arms again"],
+        [53.12, "Remember me"],
+        [60.76, ""]
+      ];
+      let lastLyricIdx = -1;
+
+      function updateLyrics() {
+        if (!started) return;
+        const ct = song.currentTime || 0;
+        let idx = -1;
+        for (let i = 0; i < LYRICS.length; i++) {
+          if (ct >= LYRICS[i][0]) idx = i;
+          else break;
+        }
+        if (idx !== lastLyricIdx) {
+          lastLyricIdx = idx;
+          const text = idx >= 0 ? LYRICS[idx][1] : "";
+          if (!text) {
+            lyricEl.classList.remove("visible");
+          } else {
+            lyricEl.classList.remove("visible");
+            setTimeout(() => {
+              lyricEl.textContent = text;
+              lyricEl.classList.add("visible");
+            }, 90);
+          }
+        }
+      }
+
+      const COLS = LILY_GRID.cols; // 212
+      const ROWS = LILY_GRID.rows; // 72
+      const CELLS = LILY_GRID.cells;
+
+      // Grade colors to match deep luminous scarlet/crimson & warm golden stamen tips
+      function gradeColor(r, g, b, digit) {
+        const isRed = r > g * 1.35 && r > b * 1.35;
+        const isGreen = g > r * 1.05 && g > b * 1.1;
+        if (isRed) {
+          // Deepen crimson saturation & lift bright scarlet petals
+          const lift = 1.18 + (digit / 9) * 0.28;
+          const nr = Math.min(255, Math.round(r * lift));
+          const ng = Math.min(255, Math.round(g * 0.72));
+          const nb = Math.min(255, Math.round(b * 0.68));
+          return [nr, ng, nb];
+        }
+        if (isGreen) {
+          return [
+            Math.min(255, Math.round(r * 0.95)),
+            Math.min(255, Math.round(g * 1.22)),
+            Math.min(255, Math.round(b * 0.85)),
+          ];
+        }
+        // Golden/cream stamen tips
+        return [
+          Math.min(255, Math.round(r * 1.25)),
+          Math.min(255, Math.round(g * 1.12)),
+          Math.min(255, Math.round(b * 0.88)),
+        ];
+      }
+
+      const cellMeta = CELLS.map(([c, r, rr, gg, bb, digit]) => {
+        const seed = ((c * 73856093) ^ (r * 19349663)) >>> 0;
+        const phase = (seed % 1000) / 1000 * Math.PI * 2;
+        const speed = 1.6 + (seed % 100) / 42;
+        const swayFactor = Math.pow(Math.max(0, 1 - r / ROWS), 1.35);
+        const [gr, gg2, gb] = gradeColor(rr, gg, bb, digit);
+        return { c, r, rr: gr, gg: gg2, bb: gb, digit, phase, speed, swayFactor };
+      });
+
+      // Floating glowing orange-red ember digit clusters in upper dark sky
+      const EMBERS = [];
+      function spawnEmber(randomY = false) {
+        const w = 3 + Math.floor(Math.random() * 4);
+        const h = 2 + Math.floor(Math.random() * 3);
+        const grid = [];
+        for (let dy = 0; dy < h; dy++) {
+          for (let dx = 0; dx < w; dx++) {
+            const edge = (dx === 0 || dx === w - 1) && (dy === 0 || dy === h - 1);
+            if (!edge || Math.random() > 0.45) {
+              grid.push({ dx, dy, d: 6 + Math.floor(Math.random() * 4) });
+            }
+          }
+        }
+        return {
+          x: 8 + Math.random() * (COLS - 18),
+          y: randomY ? Math.random() * 28 : 22 + Math.random() * 18,
+          vx: 0.45 + Math.random() * 0.85,
+          vy: -(0.35 + Math.random() * 0.55),
+          life: randomY ? Math.random() : 0,
+          maxLife: 6 + Math.random() * 7,
+          grid,
+        };
+      }
+      for (let i = 0; i < 11; i++) EMBERS.push(spawnEmber(true));
+
+      let audioCtx = null;
+      let analyser = null;
+      let freqData = null;
+
+      function initAudioAnalyser() {
+        if (audioCtx) return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          audioCtx = new AC();
+          const src = audioCtx.createMediaElementSource(song);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 128;
+          src.connect(analyser);
+          analyser.connect(audioCtx.destination);
+          freqData = new Uint8Array(analyser.frequencyBinCount);
+        } catch (_) {
+          analyser = null;
+        }
+      }
+
+      function getAudioEnergy(t) {
+        if (analyser && freqData) {
+          try {
+            analyser.getByteFrequencyData(freqData);
+            let sum = 0;
+            for (let i = 0; i < 16; i++) sum += freqData[i];
+            return sum / (16 * 255);
+          } catch (_) {}
+        }
+        return 0.35 + 0.16 * Math.sin(t * 3.8);
+      }
+
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let cw = 0, ch = 0, cellW = 0, cellH = 0, offsetX = 0, offsetY = 0;
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cw = window.innerWidth;
+        ch = window.innerHeight;
+        canvas.width = Math.floor(cw * dpr);
+        canvas.height = Math.floor(ch * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Low-res offscreen canvas for fast velvety red bloom
+        glowCanvas.width = Math.max(1, Math.floor(cw * 0.5));
+        glowCanvas.height = Math.max(1, Math.floor(ch * 0.5));
+
+        const targetAspect = (COLS * 6) / (ROWS * 10);
+        const viewAspect = cw / ch;
+        let drawW, drawH;
+        if (viewAspect > targetAspect) {
+          drawH = ch;
+          drawW = drawH * targetAspect;
+        } else {
+          drawW = cw;
+          drawH = drawW / targetAspect;
+        }
+        cellW = drawW / COLS;
+        cellH = drawH / ROWS;
+        offsetX = (cw - drawW) / 2;
+        offsetY = (ch - drawH) / 2;
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      let started = false;
+      let paused = false;
+      let lastTime = performance.now();
+      let elapsed = 0;
+
+      function renderAscii(t, dt, energy) {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, cw, ch);
+
+        const fontSize = Math.max(7, cellH * 1.02);
+        const fontStr = `700 ${fontSize.toFixed(1)}px "JetBrains Mono", "SF Mono", "Fira Code", "Courier New", monospace`;
+        ctx.font = fontStr;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // Prepare offscreen bloom pass
+        glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
+        glowCtx.save();
+        glowCtx.scale(0.5, 0.5);
+        glowCtx.font = fontStr;
+        glowCtx.textAlign = "center";
+        glowCtx.textBaseline = "middle";
+
+        const pulse = 0.96 + energy * 0.24;
+
+        for (let i = 0; i < cellMeta.length; i++) {
+          const m = cellMeta[i];
+          const gust = Math.sin(t * 0.9 - m.c * 0.022 + m.r * 0.03) + 0.45 * Math.sin(t * 1.85 + m.c * 0.035);
+          const swayX = (0.35 + gust * 0.85) * m.swayFactor;
+          const swayY = Math.cos(t * 1.15 - m.c * 0.028) * 0.28 * m.swayFactor;
+
+          const x = offsetX + (m.c + 0.5 + swayX) * cellW;
+          const y = offsetY + (m.r + 0.5 + swayY) * cellH;
+
+          const wave = Math.sin(t * m.speed + m.phase);
+          let d = m.digit;
+          if (wave > 0.68 && d < 9) d++;
+          else if (wave < -0.68 && d > 1) d--;
+
+          const lumBoost = pulse * (0.92 + 0.12 * wave);
+          const r = Math.min(255, Math.round(m.rr * lumBoost));
+          const g = Math.min(255, Math.round(m.gg * lumBoost));
+          const b = Math.min(255, Math.round(m.bb * lumBoost));
+          const color = `rgb(${r},${g},${b})`;
+          const chStr = String(d);
+
+          ctx.fillStyle = color;
+          ctx.fillText(chStr, x, y);
+
+          if (d >= 4) {
+            glowCtx.fillStyle = color;
+            glowCtx.fillText(chStr, x, y);
+          }
+        }
+
+        // Floating orange-red ember clusters
+        for (let i = 0; i < EMBERS.length; i++) {
+          const e = EMBERS[i];
+          e.life += dt;
+          e.x += e.vx * dt;
+          e.y += e.vy * dt;
+
+          if (e.life >= e.maxLife || e.y < -4 || e.x < 1 || e.x > COLS - 2) {
+            EMBERS[i] = spawnEmber(false);
+            continue;
+          }
+
+          const progress = e.life / e.maxLife;
+          const fade = Math.sin(progress * Math.PI);
+          if (fade <= 0.04) continue;
+
+          for (let j = 0; j < e.grid.length; j++) {
+            const gCell = e.grid[j];
+            const gx = offsetX + (e.x + gCell.dx + 0.5) * cellW;
+            const gy = offsetY + (e.y + gCell.dy + 0.5) * cellH;
+            const flicker = 0.85 + 0.15 * Math.sin(t * 7 + i + j);
+            const a = Math.min(1, fade * flicker);
+            const col = `rgba(255, 86, 36, ${a.toFixed(2)})`;
+            const chStr = String(gCell.d);
+
+            ctx.fillStyle = col;
+            ctx.fillText(chStr, gx, gy);
+            glowCtx.fillStyle = col;
+            glowCtx.fillText(chStr, gx, gy);
+          }
+        }
+
+        glowCtx.restore();
+
+        // Composite soft red bloom over crisp digits
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.filter = "blur(5px)";
+        ctx.globalAlpha = 0.42;
+        ctx.drawImage(glowCanvas, 0, 0, cw, ch);
+        ctx.restore();
+      }
+
+      function frame(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        if (started && !paused) {
+          elapsed += dt;
+        }
+
+        const t = started ? elapsed : 0;
+        const energy = getAudioEnergy(t);
+        renderAscii(t, paused ? 0 : dt, energy);
+        updateLyrics();
+
+        requestAnimationFrame(frame);
+      }
+
+      async function startExperience() {
+        initAudioAnalyser();
+        if (audioCtx && audioCtx.state === "suspended") {
+          try { await audioCtx.resume(); } catch (_) {}
+        }
+        started = true;
+        paused = false;
+        btnPlay.textContent = "Pause";
+        startOverlay.classList.add("hidden");
+        try {
+          await song.play();
+        } catch (err) {
+          console.warn("Audio playback waiting for interaction:", err);
+        }
+      }
+
+      startOverlay.addEventListener("click", startExperience);
+
+      btnPlay.addEventListener("click", async () => {
+        if (!started) return startExperience();
+        paused = !paused;
+        if (paused) {
+          song.pause();
+          btnPlay.textContent = "Play";
+        } else {
+          try { await song.play(); } catch (_) {}
+          btnPlay.textContent = "Pause";
+        }
+      });
+
+      btnMute.addEventListener("click", () => {
+        song.muted = !song.muted;
+        btnMute.textContent = song.muted ? "Unmute" : "Mute";
+      });
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
